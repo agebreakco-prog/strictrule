@@ -59,6 +59,7 @@ CODES = {
     # --- limits -------------------------------------------------------------
     "INFINITE_RULE": (LIMIT, "no COUNT/UNTIL and no --limit/--between"),
     "LIMIT_REACHED": (LIMIT, "safety limit hit before the rule ended"),
+    "RULE_TOO_LARGE": (LIMIT, "one period of the rule has more than 1,000,000 candidate times"),
 }
 
 EXIT_CODES = {SYNTAX: 2, SEMANTIC: 3, LIMIT: 4}

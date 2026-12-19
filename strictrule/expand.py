@@ -11,11 +11,12 @@ How it works (RFC 5545 3.3.10, the expand/limit table):
 Everything is computed on naive local wall-clock times; tz.resolve() turns
 them into real instants at the very end (gap/overlap policy lives there).
 
-Termination: the Gregorian calendar repeats every 400 years, so if CYCLE
-consecutive periods produce nothing the rule can never produce anything and
-the stream ends (EMPTY_RULE).  There are no magic iteration caps for
-correctness; the only cap (MAX_IDLE_TICKS) protects sub-daily rules whose time
-filters never match and reports LIMIT_REACHED instead of guessing.
+Termination: the Gregorian calendar repeats every 400 years, so for FREQ >=
+DAILY, if CYCLE consecutive periods produce nothing the rule can never produce
+anything and the stream ends (EMPTY_RULE).  Sub-daily rules are proven only for
+their day filters; time-of-day filters that never match are stopped by the
+idle-tick cap MAX_IDLE_TICKS and reported as LIMIT_REACHED instead of guessed.
+Size: one period holds at most MAX_PERIOD_CANDIDATES times (RULE_TOO_LARGE).
 """
 from datetime import date, datetime, time, timedelta, timezone
 
@@ -24,6 +25,13 @@ from .errors import RRuleError
 from .tz import load_zone, resolve
 
 MAX_IDLE_TICKS = 300000    # sub-daily ticks without any output before we give up
+# One period (a year, month, week or day) is materialised as a list of
+# candidate times so BYSETPOS can index it.  Day-count x time-of-day-count is
+# capped so hostile lists (BYYEARDAY=1..366;BYHOUR=0..23;BYMINUTE=0..59;
+# BYSECOND=0..59 is 31 million per year) fail fast with RULE_TOO_LARGE instead
+# of eating gigabytes.  Normal rules are far below: "every second of one day"
+# is 86,400.
+MAX_PERIOD_CANDIDATES = 1000000
 
 _SUB_STEP = {"HOURLY": 3600, "MINUTELY": 60, "SECONDLY": 1}
 
@@ -204,15 +212,17 @@ def _day_periods(plan):
 
 
 def _build(plan, days, times, week_year):
-    out = []
-    for d in days:
-        if plan.day_ok(d, week_year):
-            for t in times:
-                out.append(datetime.combine(d, t))
+    good = [d for d in days if plan.day_ok(d, week_year)]
+    if len(good) * len(times) > MAX_PERIOD_CANDIDATES:
+        raise RRuleError("RULE_TOO_LARGE",
+                         "one period has %d days x %d times of day = %d candidates (limit %d)"
+                         % (len(good), len(times), len(good) * len(times), MAX_PERIOD_CANDIDATES),
+                         hint="shorten the BYHOUR/BYMINUTE/BYSECOND lists or use a smaller FREQ")
+    out = [datetime.combine(d, t) for d in good for t in times]
     return _apply_setpos(out, plan.bysetpos)
 
 
-def _subdaily(plan):
+def _subdaily(plan, skip_to=None):
     """Sub-daily stream.  Yields lists of candidates, one list per tick.
 
     A tick is one HOUR/MINUTE/SECOND x INTERVAL step from DTSTART.  When a
@@ -223,6 +233,11 @@ def _subdaily(plan):
     step = timedelta(seconds=_SUB_STEP[plan.freq] * plan.interval)
     start = plan.dt
     k = 0
+    if skip_to is not None and skip_to > start:
+        # jump straight to the first tick that can matter: ceil((skip_to-start)/step),
+        # minus one tick because one tick can emit candidates earlier than itself
+        # (HOURLY;BYMINUTE puts minutes before the tick's own minute)
+        k = max(0, -((start - skip_to) // step) - 1)
     bad_days = 0
     while True:
         try:
@@ -285,12 +300,12 @@ def _cycle_periods(plan):
             "WEEKLY": calmath.CYCLE_WEEKS, "DAILY": calmath.CYCLE_DAYS}.get(plan.freq, 0) + 2
 
 
-def _local_stream(plan, floor, include_floor):
+def _local_stream(plan, floor, include_floor, skip_to=None):
     """Naive local candidates in increasing order, strictly after `floor`
     (or equal when include_floor).  Ends when the rule is provably exhausted.
     Raises LIMIT_REACHED for hopeless sub-daily filters."""
     subdaily = plan.freq in _SUB_STEP
-    periods = _subdaily(plan) if subdaily else (p for p, _ in _day_periods(plan))
+    periods = _subdaily(plan, skip_to) if subdaily else (p for p, _ in _day_periods(plan))
     idle_limit = MAX_IDLE_TICKS if subdaily else _cycle_periods(plan)
     idle = 0
     last = None
@@ -347,6 +362,18 @@ def _to_output(naive, kind, zone):
     return resolve(naive, zone)
 
 
+def _to_naive_local(value, kind, zone):
+    """Inverse of _to_output for a window bound (never raises on odd input)."""
+    try:
+        if kind == "floating":
+            return value
+        if kind == "utc":
+            return value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value.astimezone(zone).replace(tzinfo=None)
+    except (OverflowError, ValueError):
+        return datetime.min
+
+
 def _until_ok(occ, until, kind):
     u = until.value
     if until.kind == "date":
@@ -375,10 +402,19 @@ def expand(rule, *, limit=None, between=None, include_dtstart=True):
     seen = emitted = 0
     last_out = None
 
+    # Sub-daily rules would otherwise walk every second/minute/hour up to the
+    # window.  Skipping is only safe when no COUNT needs the earlier matches.
+    skip_to = None
+    if between is not None and plan.freq in _SUB_STEP and rule.count is None:
+        try:
+            skip_to = _to_naive_local(between[0], kind, zone) - timedelta(days=2)   # margin: DST shifts, gap policy
+        except OverflowError:
+            skip_to = None
+
     def stream():
         if include_dtstart:
             yield plan.dt
-        yield from _local_stream(plan, plan.dt, not include_dtstart)
+        yield from _local_stream(plan, plan.dt, not include_dtstart, skip_to)
 
     for naive in stream():
         try:
@@ -404,6 +440,20 @@ def expand(rule, *, limit=None, between=None, include_dtstart=True):
             return
 
 
+DTSTART_NOTE = ("DTSTART does not match the rule; it is still the first "
+                "occurrence (RFC 5545 3.8.5.3). Use no_dtstart / --no-dtstart to drop it.")
+
+
+def dtstart_in_rule(rule):
+    """True when DTSTART itself is one of the rule's own occurrences."""
+    plan = _Plan(rule)
+    try:
+        first = next(_local_stream(plan, plan.dt, True), None)
+    except RRuleError:
+        return True            # cannot tell; do not claim a mismatch
+    return first == plan.dt
+
+
 def find_warnings(rule):
     """Non-fatal findings for a valid rule: list of (code, text)."""
     found = []
@@ -413,13 +463,8 @@ def find_warnings(rule):
     if is_empty(rule):
         found.append(("EMPTY_RULE", "the rule never matches a date after DTSTART (checked over a full "
                                     "400-year calendar cycle)"))
-    try:
-        first = next(_local_stream(plan, plan.dt, True), None)
-    except RRuleError:
-        first = plan.dt
-    if first != plan.dt:
-        found.append(("DTSTART_NOT_IN_RULE", "DTSTART does not match the rule; it is still the first "
-                      "occurrence (RFC 5545 3.8.5.3). Use no_dtstart / --no-dtstart to drop it."))
+    if not dtstart_in_rule(rule):
+        found.append(("DTSTART_NOT_IN_RULE", DTSTART_NOTE))
     if rule.until is not None and next(expand(rule, limit=1), None) is None:
         found.append(("UNTIL_BEFORE_DTSTART", "UNTIL is before DTSTART, so the rule produces nothing"))
     return found
