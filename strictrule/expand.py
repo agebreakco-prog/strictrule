@@ -23,7 +23,7 @@ from . import calmath
 from .errors import RRuleError
 from .tz import load_zone, resolve
 
-MAX_IDLE_TICKS = 1000000    # sub-daily ticks without any output before we give up
+MAX_IDLE_TICKS = 300000    # sub-daily ticks without any output before we give up
 
 _SUB_STEP = {"HOURLY": 3600, "MINUTELY": 60, "SECONDLY": 1}
 
@@ -241,6 +241,18 @@ def _subdaily(plan):
             yield []
             continue
         bad_days = 0
+        # same trick one level down: skip to the next hour / minute when the
+        # BYHOUR / BYMINUTE limit rejects the current one
+        boundary = None
+        if plan.limit_hour is not None and t.hour not in plan.limit_hour:
+            boundary = t.replace(minute=0, second=0) + timedelta(hours=1)
+        elif plan.freq in ("MINUTELY", "SECONDLY") and plan.limit_minute is not None \
+                and t.minute not in plan.limit_minute:
+            boundary = t.replace(second=0) + timedelta(minutes=1)
+        if boundary is not None:
+            k = max(k + 1, -((start - boundary) // step))
+            yield []
+            continue
         yield _subdaily_tick(plan, t)
         k += 1
 
@@ -300,6 +312,8 @@ def _local_stream(plan, floor, include_floor):
                                      "no occurrence within %d ticks; the time filters may never match" % idle_limit,
                                      hint="check BYHOUR/BYMINUTE/BYSECOND against INTERVAL")
                 return
+    except RRuleError:
+        raise
     except (OverflowError, ValueError):
         # ran off the end of year 9999 (datetime.max); the stream simply ends
         return

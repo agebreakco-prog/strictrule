@@ -37,6 +37,11 @@ def _numbered(n, noun):
     return "the %s %s" % ("last" if n == -1 else _nth(-n) + "-to-last", noun)
 
 
+def _order(n):
+    """Display order: positive ordinals ascending, then negative (-1 before -2)."""
+    return (n < 0, abs(n))
+
+
 def _day_item(item, scope):
     n, wd = item
     if n == 0:
@@ -63,15 +68,15 @@ def explain(rule):
         words.append("in " + _join(MONTH_NAMES[m - 1] for m in rule.bymonth))
     if rule.byweekno:
         nums = [("week %d" % n) if n > 0 else ("the %s week" % ("last" if n == -1 else _nth(-n) + "-to-last"))
-                for n in rule.byweekno]
+                for n in sorted(rule.byweekno, key=_order)]
         words.append("in " + _join(nums))
     if rule.byyearday:
-        words.append("on " + _join(_numbered(n, "day") for n in rule.byyearday) + " of the year")
+        words.append("on " + _join(_numbered(n, "day") for n in sorted(rule.byyearday, key=_order)) + " of the year")
     if rule.bymonthday:
-        words.append("on " + _join(_numbered(n, "day") for n in rule.bymonthday) + " of the month")
+        words.append("on " + _join(_numbered(n, "day") for n in sorted(rule.bymonthday, key=_order)) + " of the month")
     if rule.byday:
         prefix = "but only when it is a " if (rule.bymonthday or rule.byyearday) else "on "
-        words.append(prefix + _join(_day_item(i, scope) for i in rule.byday))
+        words.append(prefix + _join(_day_item(i, scope) for i in sorted(rule.byday, key=lambda i: (i[1], _order(i[0])))))
     for label, values in (("hour", rule.byhour), ("minute", rule.byminute), ("second", rule.bysecond)):
         if values:
             words.append("at %s%s %s" % (label, "s" if len(values) > 1 else "", _join(str(v) for v in values)))
