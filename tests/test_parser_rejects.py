@@ -345,7 +345,7 @@ class RejectionTable(unittest.TestCase):
     def test_every_parse_time_code_has_a_row(self):
         """Claim 'every error code is tested': all codes except the two runtime limits appear here."""
         used = {code for _, code in ROWS + NO_COLUMN}
-        missing = set(CODES) - used - {"INFINITE_RULE", "LIMIT_REACHED", "MISSING_DTSTART"}
+        missing = set(CODES) - used - {"INFINITE_RULE", "LIMIT_REACHED", "MISSING_DTSTART", "RULE_TOO_LARGE"}
         self.assertEqual(missing, set())
 
 

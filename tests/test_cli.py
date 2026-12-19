@@ -104,7 +104,7 @@ class Cli(unittest.TestCase):
 
     def test_expand_needs_dtstart(self):
         code, _, err, _ = cli("expand", "FREQ=DAILY;COUNT=2")
-        self.assertEqual(code, 3)
+        self.assertEqual(code, 64)
         self.assertIn("MISSING_DTSTART", err)
 
     def test_empty_rule_prints_nothing_but_dtstart(self):
@@ -135,7 +135,12 @@ class Cli(unittest.TestCase):
 
     def test_limit_zero_rejected(self):
         code, _, err, _ = cli("expand", START + "RRULE:FREQ=DAILY", "--limit", "0")
-        self.assertEqual(code, 3)
+        self.assertEqual(code, 64)
+
+    def test_reversed_between_is_usage_error(self):
+        code, out, err, _ = cli("expand", START + "RRULE:FREQ=DAILY", "--between", "2026-02-01", "2026-01-01")
+        self.assertEqual((code, out), (64, ""))
+        self.assertIn("FROM is after TO", err)
 
     def test_stdin_input(self):
         code, out, _, _ = cli("expand", "-", stdin=(START + "RRULE:FREQ=DAILY;COUNT=2").encode())
