@@ -232,6 +232,8 @@ def _subdaily(plan, skip_to=None):
     """
     step = timedelta(seconds=_SUB_STEP[plan.freq] * plan.interval)
     start = plan.dt
+    if _subdaily_provably_empty(plan):
+        return
     k = 0
     if skip_to is not None and skip_to > start:
         # jump straight to the first tick that can matter: ceil((skip_to-start)/step),
@@ -272,6 +274,36 @@ def _subdaily(plan, skip_to=None):
         k += 1
 
 
+def _subdaily_provably_empty(plan):
+    """Cheap proofs that a sub-daily rule can never match (so it ends cleanly
+    instead of burning the idle-tick cap and reporting LIMIT_REACHED).
+
+    1. BYSETPOS names only positions beyond the largest possible set per tick.
+    2. The tick's own field (hour for HOURLY, minute for MINUTELY, second for
+       SECONDLY) steps by INTERVAL modulo 24/60/60 and never reaches a value
+       the matching BYxxx filter allows (a gcd argument).
+    """
+    f, dt, n = plan.freq, plan.dt, plan.interval
+    if plan.bysetpos:
+        if f == "HOURLY":
+            biggest = len(plan.minutes or [0]) * len(plan.seconds or [0])
+        elif f == "MINUTELY":
+            biggest = len(plan.seconds or [0])
+        else:
+            biggest = 1
+        if all(abs(p) > biggest for p in plan.bysetpos):
+            return True
+    field = {"HOURLY": (dt.hour, 24, plan.limit_hour),
+             "MINUTELY": (dt.minute, 60, plan.limit_minute),
+             "SECONDLY": (dt.second, 60, plan.limit_second)}[f]
+    value, modulus, allowed = field
+    if allowed is not None:
+        reachable = {(value + i * n) % modulus for i in range(modulus)}
+        if not reachable & set(allowed):
+            return True
+    return False
+
+
 def _subdaily_tick(plan, t):
     if plan.limit_hour is not None and t.hour not in plan.limit_hour:
         return []
@@ -305,6 +337,10 @@ def _local_stream(plan, floor, include_floor, skip_to=None):
     (or equal when include_floor).  Ends when the rule is provably exhausted.
     Raises LIMIT_REACHED for hopeless sub-daily filters."""
     subdaily = plan.freq in _SUB_STEP
+    if plan.freq == "DAILY" and plan.bysetpos:
+        # a day holds at most |BYHOUR| x |BYMINUTE| x |BYSECOND| candidates, so positions beyond that never exist
+        if all(abs(p) > len(plan.hours) * len(plan.minutes) * len(plan.seconds) for p in plan.bysetpos):
+            return
     periods = _subdaily(plan, skip_to) if subdaily else (p for p, _ in _day_periods(plan))
     idle_limit = MAX_IDLE_TICKS if subdaily else _cycle_periods(plan)
     idle = 0
