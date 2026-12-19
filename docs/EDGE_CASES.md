@@ -55,3 +55,18 @@ Rows of `ROWS` in `tests/test_parser_rejects.py` each assert the error code AND 
 
 ## CLI
 Exit codes 0/2/3/4/64, caret under the right column, `--json`, stdin, infinite rule, `COUNT=1000000000`, 1 MB stdin, binary garbage, NUL bytes, empty stdin, usage errors: `tests/test_cli.py`. 24 English sentences: `tests/test_explain.py`.
+
+## Differential vs python-dateutil (`tools/fuzz_dateutil.py`)
+`python3 tools/fuzz_dateutil.py SEED N PATH_TO_DATEUTIL` generates random valid rules (all seven FREQs, INTERVAL, WKST, BYMONTH, BYWEEKNO, BYYEARDAY, BYDAY with ordinals, BYMONTHDAY, BYHOUR/MINUTE/SECOND, BYSETPOS, COUNT or UNTIL, DTSTART years 1999-2100) and compares the first 200 occurrences with `dateutil.rrule`. It is not part of `run_tests.py` (dateutil is not stdlib); run it by hand. Results are in the README. Where the two disagree, strictrule follows RFC 5545 and the reasoning is hand-checked here (each is also pinned by a test in `tests/test_calendar.py` or the oracle):
+
+| Rule (DTSTART) | strictrule | dateutil | Who is right |
+|---|---|---|---|
+| `FREQ=WEEKLY;BYDAY=TH,TU;BYSETPOS=2;COUNT=2` (Thu 2024-02-08) | 02-08, 02-15 | 02-15, 02-22 | strictrule: week set is {Tue 02-06, Thu 02-08}, position 2 = Thu 02-08; dateutil cuts at DTSTART before BYSETPOS |
+| `FREQ=YEARLY;BYDAY=2WE,WE;BYSETPOS=1` | 2028-01-05 (first Wednesday of the year) | 2028-01-12 | strictrule: plain WE and ordinal 2WE are both in the set, dateutil drops the plain WE |
+| `FREQ=MONTHLY;BYDAY=-1TH,SA` | every last Thursday plus every Saturday | empty | strictrule: RFC 3.3.10 lists both as BYDAY values |
+| `FREQ=MONTHLY;BYMONTHDAY=-8,1;BYDAY=SA,2SA,SU` | RFC intersection | empty | strictrule |
+| `FREQ=YEARLY;BYWEEKNO=20` (no BYDAY) | DTSTART's weekday in week 20 | all 7 days of week 20 | defensible either way; RFC 3.3.10 says the weekday comes from DTSTART, so strictrule |
+
+The fuzzer skips exactly these families (mixed ordinal+plain BYDAY, ordinal BYDAY with BYMONTHDAY/BYSETPOS/BYYEARDAY, BYWEEKNO without BYDAY, WEEKLY+BYSETPOS) and reports every other difference as a failure.
+
+One more intentional difference, found by the fuzzer (seed 11): `DTSTART:20231118T014229 / FREQ=YEARLY;INTERVAL=5;BYWEEKNO=52,36;BYDAY=SA`. dateutil also returns Sat 2028-01-01, which is in ISO week 52 of **2027**; 2027 is not a year the rule visits (INTERVAL=5 from 2023 visits 2028), so strictrule does not emit it. With INTERVAL=1 both agree because the 2027 instance produces that day. The fuzzer skips BYWEEKNO together with INTERVAL.
