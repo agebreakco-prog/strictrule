@@ -75,7 +75,12 @@ def _parse_bound(text, rule):
     if kind == "date":
         return v.date()
     if kind == "floating":
-        return v.replace(tzinfo=None)
+        # A floating DTSTART has no zone, so an offset on the bound has no defined meaning;
+        # dropping it silently would shift the window by hours. Reject instead.
+        if v.tzinfo is not None:
+            raise RRuleError("BAD_DATETIME", "--between value %r has a UTC offset but DTSTART is floating (no zone)" % text,
+                             token=text, hint="drop the offset/Z, or give DTSTART a zone (TZID=... or ...Z)")
+        return v
     if v.tzinfo is None:
         if kind == "tz":
             from .tz import load_zone
