@@ -4,6 +4,8 @@
 
 A strict RFC 5545 recurrence-rule (RRULE) parser and expander in pure Python (standard library only), with a test suite that proves what it claims.
 
+**Evidence in one line:** `python3 run_tests.py` -> `TOTAL: 2090 test cases, 0 failed` / `RESULT: PASS` (stdlib only, no install; checked on a fresh clone of this repo). Run it: `git clone https://github.com/agebreakco-prog/strictrule && cd strictrule && python3 run_tests.py`. Not handled (listed with reasons): see "Not handled" below.
+
 ```
 $ python3 -m strictrule explain "DTSTART;TZID=Europe/Berlin:20261225T090000
 RRULE:FREQ=MONTHLY;BYDAY=-1FR;COUNT=6"
@@ -35,7 +37,7 @@ Input is a bare rule (`FREQ=...`), an `RRULE:` line, or a `DTSTART` line plus an
 
 Exit codes: 0 ok, 2 syntax error, 3 rule breaks RFC 5545, 4 limit reached / rule too large / infinite rule without a limit, 64 command-line usage error (also `--limit 0`, reversed `--between`, no start).
 
-`expand` prints a `note: DTSTART_NOT_IN_RULE` line on stderr when DTSTART is not itself one of the rule's occurrences (it is still emitted first, RFC 5545 3.8.5.3). Example: `DTSTART=2026-12-18` (a Friday) with `BYDAY=-1FR` prints 2026-12-18, then 2026-12-25, 2027-01-29. A date-only `--between` TO bound means midnight at the start of that day.
+`expand` prints a `note: DTSTART_NOT_IN_RULE` line on stderr when DTSTART is not itself one of the rule's occurrences (it is still emitted first, RFC 5545 3.8.5.3). Example: `DTSTART=2026-12-18` (a Friday) with `BYDAY=-1FR` prints 2026-12-18, then 2026-12-25, 2027-01-29. A date-only `--between` TO bound means midnight at the start of that day. A `--between` bound with a UTC offset or `Z` on a rule whose DTSTART is floating (no zone) is rejected (BAD_DATETIME, exit 2) instead of silently dropping the offset; `test_cli.test_between_offset_on_floating_dtstart_is_rejected`.
 
 As a library:
 ```python
@@ -48,7 +50,7 @@ for when in expand(rule): print(when)      # aware datetimes (dates for VALUE=DA
 ```
 python3 run_tests.py
 ```
-Last full run: **2,089 test cases, 0 failed, about 25 s** on a fresh clone (the command prints the exact count and time) (a "test case" counts every table row / `subTest`, so a failure names the exact row). They cover:
+Last full run: **2,090 test cases, 0 failed, about 1-2 minutes** (55-100 s on a fresh ZIP download of this repo depending on machine load, stock Python 3.14, nothing installed) (the command prints the exact count and time) (a "test case" counts every table row / `subTest`, so a failure names the exact row). They cover:
 RFC 5545 worked examples (47 golden vectors typed from the RFC text), a 269-row rejection table with the expected error code and column of every row, calendar edge cases, DST gaps and overlaps, property tests with fixed seeds, a differential test against an independent brute-force oracle, parser fuzzing, and the CLI with hostile stdin. Map of every claim to its test: [docs/EDGE_CASES.md](docs/EDGE_CASES.md).
 
 How the tests avoid "expected values copied from my own output":
@@ -101,7 +103,7 @@ Recurrence rules (`FREQ=MONTHLY;BYDAY=-1FR`) drive every calendar, booking syste
 | Criterion (weight) | Evidence | Where to check |
 |---|---|---|
 | Functionality (30%) | Runs from a clean clone with no install; CLI `check`/`expand`/`explain` + library; 47 RFC 5545 section 3.8.5.3 worked examples reproduced exactly; every README command prints the documented output; bad input never gives a traceback (exit codes 2/3/4/64) | `python3 run_tests.py`, `tests/test_rfc_examples.py`, `tests/test_cli.py`, `docs/demo.txt` |
-| Discipline Mastery, Precision (30%) | 2,089 test cases in one command; 269-row rejection table (code + column per row); calendar / DST / leap / week-53 tables with hand-computed values; independent brute-force oracle (336 random rules); seeded property + metamorphic tests; 5,000 mutated and 2,000 random inputs; hostile stdin (empty, 1 MB, NUL, binary). Differential fuzz against python-dateutil: about 16,000 random rules compared (all seven FREQs, seeds 11-16, 21-24, 31-33), 0 unexplained differences (every known difference is listed with its hand check) | `docs/EDGE_CASES.md` (claim -> test map and the dateutil table), `tools/fuzz_dateutil.py` |
+| Discipline Mastery, Precision (30%) | 2,090 test cases in one command; 269-row rejection table (code + column per row); calendar / DST / leap / week-53 tables with hand-computed values; independent brute-force oracle (336 random rules); seeded property + metamorphic tests; 5,000 mutated and 2,000 random inputs; hostile stdin (empty, 1 MB, NUL, binary). Differential fuzz against python-dateutil: about 16,000 random rules compared (all seven FREQs, seeds 11-16, 21-24, 31-33), 0 unexplained differences (every known difference is listed with its hand check) | `docs/EDGE_CASES.md` (claim -> test map and the dateutil table), `tools/fuzz_dateutil.py` |
 | Code Quality (20%) | 1,600 lines in 10 small modules with one job each (lexer -> parser -> model -> calmath -> expand -> tz -> explain -> CLI); comments say why; frozen `Rule` model; no globals; stdlib only | module map under "Design decisions" |
 | Innovation (20%) | Errors carry code + column + hint; RFC defaults/intersections implemented literally where dateutil gives empty or different results (BYSETPOS with mixed ordinals, ordinal BYDAY with BYMONTHDAY); termination proofs (400-year calendar cycle, modular arithmetic for sub-daily filters) instead of arbitrary iteration caps; hostile-input caps (`RULE_TOO_LARGE`); `explain` renders a rule in English | `docs/EDGE_CASES.md`, `tests/test_regressions.py` |
 
