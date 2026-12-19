@@ -17,7 +17,7 @@ hint: did you mean FREQ=MONTHLY?
 ```
 
 ## Run it
-Requires Python 3.11 or newer. Nothing to install (time zones come from the standard `zoneinfo` module).
+Requires Python 3.11 or newer (tested on 3.14). Nothing to install (time zones come from the standard `zoneinfo` module).
 
 ```
 git clone https://github.com/agebreakco-prog/strictrule
@@ -33,7 +33,9 @@ python3 -m strictrule expand  "FREQ=DAILY" --dtstart "TZID=Europe/Paris:20261218
 ```
 Input is a bare rule (`FREQ=...`), an `RRULE:` line, or a `DTSTART` line plus an `RRULE:` line; `-` reads stdin (max 64 KiB). A rule without COUNT/UNTIL needs `--limit N` or `--between FROM TO` (otherwise exit 4, never an endless loop). Other flags: `--json`, `--lenient` (accept lowercase and a trailing `;`), `--no-dtstart` (do not add DTSTART itself as the first occurrence).
 
-Exit codes: 0 ok, 2 syntax error, 3 rule breaks RFC 5545, 4 limit reached / infinite rule without a limit, 64 command-line usage error.
+Exit codes: 0 ok, 2 syntax error, 3 rule breaks RFC 5545, 4 limit reached / rule too large / infinite rule without a limit, 64 command-line usage error (also `--limit 0`, reversed `--between`, no start).
+
+`expand` prints a `note: DTSTART_NOT_IN_RULE` line on stderr when DTSTART is not itself one of the rule's occurrences (it is still emitted first, RFC 5545 3.8.5.3). Example: `DTSTART=2026-12-18` (a Friday) with `BYDAY=-1FR` prints 2026-12-18, then 2026-12-25, 2027-01-29. A date-only `--between` TO bound means midnight at the start of that day.
 
 As a library:
 ```python
@@ -46,7 +48,7 @@ for when in expand(rule): print(when)      # aware datetimes (dates for VALUE=DA
 ```
 python3 run_tests.py
 ```
-Last full run: **1980 test cases, 0 failed, about 32 s** (a "test case" counts every table row / `subTest`, so a failure names the exact row). They cover:
+Last full run: **NCASES test cases, 0 failed, about 35 s** (about 75 s on a loaded machine; the final count is printed by the command) (a "test case" counts every table row / `subTest`, so a failure names the exact row). They cover:
 RFC 5545 worked examples (47 golden vectors typed from the RFC text), a 269-row rejection table with the expected error code and column of every row, calendar edge cases, DST gaps and overlaps, property tests with fixed seeds, a differential test against an independent brute-force oracle, parser fuzzing, and the CLI with hostile stdin. Map of every claim to its test: [docs/EDGE_CASES.md](docs/EDGE_CASES.md).
 
 How the tests avoid "expected values copied from my own output":
@@ -56,7 +58,7 @@ How the tests avoid "expected values copied from my own output":
 - `tests/oracle.py` is a second implementation that walks every day (or tick) and applies the RFC definition literally; `tests/test_oracle.py` compares it with the expander on random valid rules.
 
 ## Why it exists
-Recurrence rules (`FREQ=MONTHLY;BYDAY=-1FR`) drive every calendar, booking system and scheduler, and they are full of traps: 30 February, week 53, "last Friday", daylight-saving gaps, BYSETPOS, WKST. Common libraries accept invalid rules silently and disagree at the edges. strictrule rejects every rule RFC 5545 forbids with a code, a column and a hint, and expands valid rules exactly as the RFC says, with a proof that it terminates.
+Recurrence rules (`FREQ=MONTHLY;BYDAY=-1FR`) drive every calendar, booking system and scheduler, and they are full of traps: 30 February, week 53, "last Friday", daylight-saving gaps, BYSETPOS, WKST. Common libraries accept invalid rules silently and disagree at the edges. strictrule rejects every rule RFC 5545 forbids with a code, a column and a hint, and expands valid rules exactly as the RFC says. Termination: proven for FREQ >= DAILY (400-year argument); sub-daily rules are proven for their day filters, and time-of-day filters that never match are stopped by an idle-tick cap that reports `LIMIT_REACHED`.
 
 ## Edge cases handled (each one has a test)
 | Case | Behaviour | Test |
@@ -71,6 +73,8 @@ Recurrence rules (`FREQ=MONTHLY;BYDAY=-1FR`) drive every calendar, booking syste
 | Pacific/Apia 2011-12-30 (day did not exist) | skipped, no duplicate instant | `test_samoa_skipped_a_whole_day` |
 | Lord Howe 30-minute DST, Kolkata +5:30, Kathmandu +5:45 | correct offsets | `test_dst` |
 | Impossible rule (BYMONTH=2;BYMONTHDAY=30) | EMPTY_RULE warning, terminates (400-year cycle) | `test_empty_rules_are_detected_fast` |
+| Hostile BY-lists (`BYYEARDAY` x `BYHOUR` x `BYMINUTE` x `BYSECOND` = 31 million per year) | `RULE_TOO_LARGE` (cap 1,000,000 candidates per period), exit 4 | `test_regressions.MemoryBomb` |
+| `--between` years after DTSTART on SECONDLY/MINUTELY/HOURLY | jumps straight to the window (no tick-by-tick scan) when there is no COUNT; equals brute force | `test_regressions.SubDailyWindow` |
 | Infinite rule | needs --limit / --between, exit 4 | `test_cli.test_infinite_rule_without_limit_exits_4_fast` |
 | COUNT=1000000000 | `--limit` answers instantly; without it stops at 10000 lines, exit 4 | `test_cli` |
 | Year 1 and year 9999 | no OverflowError, stream ends cleanly | `test_year_9999_ends_cleanly`, `test_year_1_works` |
@@ -86,6 +90,10 @@ Recurrence rules (`FREQ=MONTHLY;BYDAY=-1FR`) drive every calendar, booking syste
 - EXDATE, RDATE, EXRULE and VTIMEZONE blocks: `UNSUPPORTED_PROPERTY` (zones come from the IANA database via `zoneinfo`).
 - A DATE-only DTSTART combined with time-of-day rules (BYHOUR/BYMINUTE/BYSECOND, FREQ below DAILY): `DATE_WITH_TIME`.
 - Sub-daily rules whose time filters can never match (for example `FREQ=HOURLY;INTERVAL=4;BYHOUR=5` from an odd hour): not proven empty; after 300,000 idle ticks the expander stops with `LIMIT_REACHED` instead of looping. Day-level impossibility IS proven (400-year argument).
+- Quoted parameter values (`TZID="Europe/Paris"`) and `X-` properties are rejected (`BAD_TZID` / `BAD_PROPERTY`), although RFC 5545 allows them.
+- Provably empty sub-daily time filters (for example a BYSETPOS larger than any period can hold) are reported as `LIMIT_REACHED`, not as `EMPTY_RULE`.
+- Autumn overlap with HOURLY/MINUTELY steps wall-clock time (skips the repeated hour); calendar apps that step elapsed time differ. RFC 5545 is silent on this.
+- Only Python 3.14 was exercised during the contest; the code uses nothing newer than 3.11 features that we know of.
 - Time-zone data differences between tzdata versions: tests use only transitions that are stable in past and current rules.
 - Windows without a tz database: the zone tests skip with a message; `pip install tzdata` fixes it.
 - Line coverage was not measured with a tool; the claims above are the tested ones, not a percentage.
