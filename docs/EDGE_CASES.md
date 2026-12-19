@@ -1,0 +1,53 @@
+# Edge cases -> the test that proves each one
+
+Run everything with `python3 run_tests.py`; run one file with `python3 -m unittest tests.test_dst -v`.
+Rows of `ROWS` in `tests/test_parser_rejects.py` each assert the error code AND the line/column.
+
+## Input hygiene (all in `tests/test_parser_rejects.py`, groups by comment header)
+| Case | Error code | Where |
+|---|---|---|
+| empty, whitespace only, newlines only | EMPTY_INPUT | `NO_COLUMN` |
+| 64 KiB + 1 (str and bytes) | INPUT_TOO_LARGE | `NO_COLUMN` |
+| invalid UTF-8 bytes | BAD_ENCODING | `NO_COLUMN` |
+| NUL, TAB, lone CR, DEL, ESC, backspace | CONTROL_CHAR | "hostile characters" |
+| Cyrillic A in FREQ, zero-width space, emoji, NBSP, Arabic-Indic and full-width digits | NON_ASCII | "hostile characters" |
+| `FREQ`, `=DAILY`, `FREQ==DAILY`, `;;`, trailing `;`, spaces | BAD_PART, BAD_FREQ, EMPTY_PART, TRAILING_SEMICOLON, WHITESPACE | "shape of parts" |
+| lowercase names/values | LOWERCASE (accepted with lenient) | "shape of parts", `test_accepts.test_lenient_mode` |
+| unknown / duplicate / RFC 7529 parts | UNKNOWN_PART, DUPLICATE_PART, UNSUPPORTED_PART | "shape of parts" |
+| `COUNT=+3 -1 1.5 1e3 0x10`, huge integers, 1001-item lists | BAD_INTEGER, INTEGER_TOO_LARGE, TOO_MANY_VALUES | "integers" |
+| bad weekday tokens | BAD_WEEKDAY | "enumerations" |
+| `20260230`, `20250229`, `00000101`, `T250000`, `T090060`, `+0100` | BAD_DATE, BAD_DATETIME | "dates" |
+| unknown / traversal / absolute / quoted TZID | BAD_TZID | "DTSTART line itself" |
+| EXDATE, RDATE, EXRULE | UNSUPPORTED_PROPERTY | "DTSTART line itself" |
+
+## RFC 5545 3.3.10 semantic rules
+| Case | Error code | Where |
+|---|---|---|
+| no FREQ; COUNT with UNTIL | MISSING_FREQ, COUNT_AND_UNTIL | "FREQ / COUNT / INTERVAL / ranges" |
+| every BYxxx range, zero and one-past-the-end | OUT_OF_RANGE (BYSECOND=60: UNSUPPORTED_LEAP_SECOND) | same group |
+| BYDAY ordinal with WEEKLY/DAILY/sub-daily; with YEARLY+BYWEEKNO | BYDAY_ORDINAL_NOT_ALLOWED, BYDAY_ORDINAL_WITH_BYWEEKNO | "combinations" |
+| BYMONTHDAY+WEEKLY, BYYEARDAY+DAILY/WEEKLY/MONTHLY, BYWEEKNO+non-YEARLY | BY_PART_NOT_ALLOWED | "combinations" |
+| BYSETPOS alone | BYSETPOS_ALONE | "combinations" |
+| UNTIL type vs DTSTART (date / floating / UTC / TZID) | UNTIL_TYPE_MISMATCH | "DTSTART / UNTIL interplay" |
+| DATE DTSTART with BYHOUR etc. or sub-daily FREQ | DATE_WITH_TIME | same |
+| boundary values that must be ACCEPTED (BYMONTHDAY=-31, BYYEARDAY=366, BYSETPOS=366, 1000 items, `COUNT=000..01`) | - | `tests/test_accepts.py` |
+
+## Expansion
+| Case | Test |
+|---|---|
+| 47 RFC 5545 3.8.5.3 examples, incl. 1997 DST change, WKST=MO vs SU, invalid dates ignored | `test_rfc_examples.py` |
+| UNTIL inclusive, compared as a UTC instant | `test_until_equal_to_an_occurrence_is_included`, `test_dst.test_until_is_compared_as_a_real_instant` |
+| leap years, Feb 29, century rule, BYYEARDAY 60/366/-366 | `test_calendar.LeapYears` |
+| ISO weeks: 53-week years, week 1 in December, -1, WKST, year 1 / 9999 | `test_calendar.Weeks` |
+| nth weekday (5th Monday, -1FR, 20MO) | `test_calendar.Ordinals` |
+| BYSETPOS beyond the set; DTSTART not matching; `--no-dtstart`; UNTIL < DTSTART; DATE values; `between` and `limit` | `test_calendar.Termination` |
+| provably empty rules, terminate fast; non-empty look-alikes not flagged | `test_empty_rules_are_detected_fast`, `test_non_empty_rules_are_not_flagged` |
+| 400-year weekday repeat | `test_weekday_pattern_repeats_every_400_years` |
+| hopeless sub-daily filter -> LIMIT_REACHED, not a hang | `test_hopeless_subdaily_filter_reports_limit_not_hang` |
+| gap, overlap, Lord Howe, Kolkata, Kathmandu, Apia, hourly across a gap, minutely across an overlap, UTC/floating | `test_dst.py` |
+| same results as a second, brute-force implementation (336 random rules) | `test_oracle.py` |
+| strictly increasing, DTSTART first, COUNT/UNTIL honoured, filters hold, round trip, `between` = slice, `limit` = prefix | `test_properties.Properties` |
+| parser never leaks anything but RRuleError (5,000 mutations, 2,000 random strings, 60 KB degenerate inputs) | `test_properties.Fuzz` |
+
+## CLI
+Exit codes 0/2/3/4/64, caret under the right column, `--json`, stdin, infinite rule, `COUNT=1000000000`, 1 MB stdin, binary garbage, NUL bytes, empty stdin, usage errors: `tests/test_cli.py`. 24 English sentences: `tests/test_explain.py`.

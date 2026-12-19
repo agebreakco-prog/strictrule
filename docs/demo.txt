@@ -1,0 +1,80 @@
+$ python3 -m strictrule explain DTSTART;TZID=Europe/Berlin:20261225T090000
+RRULE:FREQ=MONTHLY;BYDAY=-1FR;COUNT=6
+Every month on the last Friday, 6 times, starting 2026-12-25 09:00 Europe/Berlin.
+[exit 0]
+
+$ python3 -m strictrule expand DTSTART;TZID=Europe/Berlin:20261225T090000
+RRULE:FREQ=MONTHLY;BYDAY=-1FR;COUNT=6
+2026-12-25T09:00:00+01:00
+2027-01-29T09:00:00+01:00
+2027-02-26T09:00:00+01:00
+2027-03-26T09:00:00+01:00
+2027-04-30T09:00:00+02:00
+2027-05-28T09:00:00+02:00
+[exit 0]
+
+$ python3 -m strictrule check FREQ=WEEKLY;BYDAY=1MO
+error BYDAY_ORDINAL_NOT_ALLOWED: BYDAY ordinal in 1MO needs FREQ=MONTHLY or YEARLY, not WEEKLY (line 1, column 19)
+  FREQ=WEEKLY;BYDAY=1MO
+                    ^
+hint: did you mean FREQ=MONTHLY?
+[exit 3]
+
+$ python3 -m strictrule check FREQ=DAILY;COUNT=0
+error OUT_OF_RANGE: COUNT must be at least 1 (line 1, column 18)
+  FREQ=DAILY;COUNT=0
+                   ^
+[exit 3]
+
+$ python3 -m strictrule check FREQ=DАILY
+error NON_ASCII: non-ASCII character 'А' (U+0410); RFC 5545 rules are ASCII only (line 1, column 7)
+  FREQ=DАILY
+        ^
+hint: look-alike letters (e.g. Cyrillic) and emoji are rejected on purpose
+[exit 2]
+
+$ python3 -m strictrule check DTSTART:20261218T090000Z
+RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30
+valid
+DTSTART:20261218T090000Z
+RRULE:FREQ=YEARLY;BYMONTHDAY=30;BYMONTH=2
+meaning: Every year in February on day 30 of the month, starting 2026-12-18 09:00 UTC.
+warning EMPTY_RULE: the rule never matches a date after DTSTART (checked over a full 400-year calendar cycle)
+warning DTSTART_NOT_IN_RULE: DTSTART does not match the rule; it is still the first occurrence (RFC 5545 3.8.5.3). Use no_dtstart / --no-dtstart to drop it.
+[exit 0]
+
+$ python3 -m strictrule expand DTSTART;TZID=Europe/Berlin:20260328T023000
+RRULE:FREQ=DAILY;COUNT=3
+2026-03-28T02:30:00+01:00
+2026-03-29T03:30:00+02:00
+2026-03-30T02:30:00+02:00
+[exit 0]
+
+$ python3 -m strictrule expand DTSTART;TZID=Pacific/Apia:20111228T090000
+RRULE:FREQ=DAILY;COUNT=4
+2011-12-28T09:00:00-10:00
+2011-12-29T09:00:00-10:00
+2011-12-31T09:00:00+14:00
+2012-01-01T09:00:00+14:00
+[exit 0]
+
+$ python3 -m strictrule expand DTSTART:20261218T090000Z
+RRULE:FREQ=DAILY
+error INFINITE_RULE: this rule never ends (no COUNT or UNTIL)
+hint: add --limit N or --between FROM TO
+[exit 4]
+
+$ python3 -m strictrule expand --limit 3 --json DTSTART:20261218T090000Z
+RRULE:FREQ=DAILY;INTERVAL=2
+{
+  "rule": "DTSTART:20261218T090000Z\nRRULE:FREQ=DAILY;INTERVAL=2",
+  "count": 3,
+  "truncated": false,
+  "occurrences": [
+    "2026-12-18T09:00:00Z",
+    "2026-12-20T09:00:00Z",
+    "2026-12-22T09:00:00Z"
+  ]
+}
+[exit 0]
+
