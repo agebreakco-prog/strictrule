@@ -137,6 +137,18 @@ class Cli(unittest.TestCase):
         code, _, err, _ = cli("expand", START + "RRULE:FREQ=DAILY", "--limit", "0")
         self.assertEqual(code, 64)
 
+    def test_between_offset_on_floating_dtstart_is_rejected(self):
+        # review 2026-12-19 item 7c: the offset used to be dropped silently
+        for bound in ("2026-12-20T09:00:00Z", "2026-12-20T09:00:00+02:00"):
+            code, out, err, _ = cli("expand", "DTSTART:20261218T090000\nRRULE:FREQ=DAILY", "--between", bound, "2026-12-22")
+            self.assertEqual(code, 2, bound)
+            self.assertEqual(out, "")
+            self.assertIn("BAD_DATETIME", err)
+            self.assertIn("floating", err)
+        code, out, _, _ = cli("expand", "DTSTART:20261218T090000\nRRULE:FREQ=DAILY", "--between", "2026-12-20T09:00:00", "2026-12-21")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[0], "2026-12-20T09:00:00")
+
     def test_reversed_between_is_usage_error(self):
         code, out, err, _ = cli("expand", START + "RRULE:FREQ=DAILY", "--between", "2026-02-01", "2026-01-01")
         self.assertEqual((code, out), (64, ""))
