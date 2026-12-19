@@ -44,6 +44,10 @@ Rows of `ROWS` in `tests/test_parser_rejects.py` each assert the error code AND 
 | provably empty rules, terminate fast; non-empty look-alikes not flagged | `test_empty_rules_are_detected_fast`, `test_non_empty_rules_are_not_flagged` |
 | 400-year weekday repeat | `test_weekday_pattern_repeats_every_400_years` |
 | hopeless sub-daily filter -> LIMIT_REACHED, not a hang | `test_hopeless_subdaily_filter_reports_limit_not_hang` |
+| huge BYxxx cross product (366 days x 24 x 60 x 60 per year) -> RULE_TOO_LARGE in under a second, not gigabytes; 86,400 times in a day still works | `test_regressions.MemoryBomb` |
+| SECONDLY/MINUTELY/HOURLY with `--between` years after DTSTART answers instantly; jump equals brute-force scan on 48 random windows (UTC, Berlin, floating); COUNT rules never skipped | `test_regressions.SubDailyWindow` |
+| `expand` prints the DTSTART_NOT_IN_RULE note on stderr (and `warnings` in `--json`) | `test_regressions.DtstartNote` |
+| `--limit 0`, reversed `--between`, expand without start -> exit 64 | `test_cli` |
 | gap, overlap, Lord Howe, Kolkata, Kathmandu, Apia, hourly across a gap, minutely across an overlap, UTC/floating | `test_dst.py` |
 | same results as a second, brute-force implementation (336 random rules) | `test_oracle.py` |
 | strictly increasing, DTSTART first, COUNT/UNTIL honoured, filters hold, round trip, `between` = slice, `limit` = prefix | `test_properties.Properties` |
