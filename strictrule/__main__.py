@@ -1,7 +1,8 @@
 """Command line: python3 -m strictrule check|expand|explain RULE
 
-Exit codes: 0 ok, 2 syntax error, 3 rule breaks RFC 5545, 4 limit reached or
-rule without end and without --limit/--between, 64 command-line usage error.
+Exit codes: 0 ok, 2 syntax error, 3 rule breaks RFC 5545, 4 limit reached, rule too
+large or rule without end and without --limit/--between, 64 command-line usage
+error (also --limit 0, reversed --between, expand without a start).
 RULE may be '-' (or omitted) to read the rule from stdin (at most 64 KiB).
 """
 import argparse
@@ -11,7 +12,7 @@ from datetime import date, datetime, timezone
 
 from .errors import RRuleError
 from .explain import explain as explain_text
-from .expand import expand, find_warnings
+from .expand import DTSTART_NOTE, dtstart_in_rule, expand, find_warnings
 from .lexer import MAX_INPUT
 from .parser import parse
 
@@ -89,7 +90,13 @@ def _fail(err, as_json, out=sys.stdout):
         out.write("\n")
     else:
         sys.stderr.write("error " + err.render() + "\n")
-    return err.exit_code
+    return getattr(err, "usage_exit", err.exit_code)
+
+
+def _usage(err):
+    """Command-line misuse (not a bad rule): exit 64, like argparse errors."""
+    err.usage_exit = 64
+    return err
 
 
 def main(argv=None):
@@ -129,17 +136,23 @@ def _run(args, rule):
 
 def _expand(args, rule):
     if rule.dtstart is None:
-        raise RRuleError("MISSING_DTSTART", "expand needs a start", hint="add --dtstart 20261218T090000Z "
-                         "or a DTSTART line")
+        raise _usage(RRuleError("MISSING_DTSTART", "expand needs a start",
+                                hint="add --dtstart 20261218T090000Z or a DTSTART line"))
     if args.limit is not None and args.limit < 1:
-        raise RRuleError("OUT_OF_RANGE", "--limit must be at least 1", token=str(args.limit))
+        raise _usage(RRuleError("OUT_OF_RANGE", "--limit must be at least 1", token=str(args.limit)))
     between = None
     if args.between:
         between = (_parse_bound(args.between[0], rule), _parse_bound(args.between[1], rule))
+        if between[0] > between[1]:
+            raise _usage(RRuleError("OUT_OF_RANGE", "--between FROM is after TO", token=" ".join(args.between),
+                                    hint="a date-only TO means midnight at the start of that day"))
     if rule.count is None and rule.until is None and args.limit is None and between is None:
         raise RRuleError("INFINITE_RULE", "this rule never ends (no COUNT or UNTIL)",
                          hint="add --limit N or --between FROM TO")
     cap = args.limit if args.limit is not None else MAX_OUTPUT
+    warnings = []
+    if not args.no_dtstart and not dtstart_in_rule(rule):
+        warnings.append(("DTSTART_NOT_IN_RULE", DTSTART_NOTE))
     found, truncated = [], False
     for occ in expand(rule, limit=cap + 1, between=between, include_dtstart=not args.no_dtstart):
         if len(found) >= cap:
@@ -149,10 +162,13 @@ def _expand(args, rule):
     lines = [_fmt(o) for o in found]
     if args.json:
         print(json.dumps({"rule": str(rule), "count": len(lines), "truncated": truncated,
+                          "warnings": [{"code": c, "message": m} for c, m in warnings],
                           "occurrences": lines}, indent=2))
     else:
         for line in lines:
             print(line)
+        for code, msg in warnings:
+            sys.stderr.write("note: %s: %s\n" % (code, msg))
         if not lines:
             sys.stderr.write("note: the rule produces no occurrences\n")
     if truncated:
