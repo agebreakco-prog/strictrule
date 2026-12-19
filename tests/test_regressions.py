@@ -8,7 +8,7 @@ import time
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from strictrule import RRuleError, expand, parse
+from strictrule import RRuleError, expand, is_empty, parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -111,6 +111,37 @@ class SubDailyWindow(unittest.TestCase):
         r = parse("DTSTART:20260101T000000Z\nRRULE:FREQ=HOURLY;COUNT=5")
         lo = datetime(2026, 1, 3, tzinfo=timezone.utc)
         self.assertEqual(list(expand(r, between=(lo, lo + timedelta(days=1)))), [])
+
+
+class SubDailyProvablyEmpty(unittest.TestCase):
+    """Sub-daily rules that can never match end cleanly (no LIMIT_REACHED)."""
+
+    EMPTY = [
+        ("DTSTART:20260101T000030\nRRULE:FREQ=SECONDLY;INTERVAL=60;BYSECOND=0,1;BYMINUTE=1"),   # seconds stay :30
+        ("DTSTART:20260101T000030\nRRULE:FREQ=HOURLY;BYSETPOS=2;BYMINUTE=18"),                  # one candidate per hour
+        ("DTSTART:20260101T010000\nRRULE:FREQ=HOURLY;INTERVAL=4;BYHOUR=0,2,6"),                 # hours stay 1,5,9,..
+        ("DTSTART:20260101T000700\nRRULE:FREQ=MINUTELY;INTERVAL=10;BYMINUTE=0,5,10"),            # minutes stay :x7
+        ("DTSTART:20260101T000000\nRRULE:FREQ=SECONDLY;BYSETPOS=2;BYMINUTE=1"),
+        ("DTSTART:20231224T215102\nRRULE:FREQ=DAILY;BYMONTH=2;BYSETPOS=2"),                    # a day has one candidate
+    ]
+
+    def test_ends_cleanly_with_no_output(self):
+        for text in self.EMPTY:
+            with self.subTest(rule=text):
+                self.assertEqual(list(expand(parse(text), include_dtstart=False)), [])
+                self.assertTrue(is_empty(parse(text)))
+
+    def test_proof_is_sound_against_brute_force(self):
+        # a rule the proof does NOT call empty must still produce output; sample neighbours of each EMPTY rule
+        ok = [
+            "DTSTART:20260101T000030\nRRULE:FREQ=SECONDLY;INTERVAL=60;BYSECOND=0,30",
+            "DTSTART:20260101T000030\nRRULE:FREQ=HOURLY;BYSETPOS=2;BYMINUTE=18,19",
+            "DTSTART:20260101T010000\nRRULE:FREQ=HOURLY;INTERVAL=4;BYHOUR=1,2",
+            "DTSTART:20260101T000700\nRRULE:FREQ=MINUTELY;INTERVAL=10;BYMINUTE=7",
+        ]
+        for text in ok:
+            with self.subTest(rule=text):
+                self.assertEqual(len(list(expand(parse(text), limit=3, include_dtstart=False))), 3)
 
 
 class DtstartNote(unittest.TestCase):

@@ -200,12 +200,17 @@ class Termination(unittest.TestCase):
 
     def test_hopeless_subdaily_filter_reports_limit_not_hang(self):
         from strictrule import RRuleError
-        rule = parse("DTSTART:20261218T090000\nRRULE:FREQ=MINUTELY;INTERVAL=60;BYMINUTE=30")
+        rule = parse("DTSTART:20261218T090000\nRRULE:FREQ=MINUTELY;INTERVAL=120;BYHOUR=10")   # only odd hours are ever visited; not proven, idle cap stops it
         start = time.time()
         with self.assertRaises(RRuleError) as cm:
             list(expand(rule))
         self.assertEqual(cm.exception.code, "LIMIT_REACHED")
         self.assertLess(time.time() - start, 20)
+
+    def test_provably_empty_subdaily_ends_cleanly(self):
+        # minute stays :00 for ever (60-minute steps), BYMINUTE=30 can never match: proven by modular arithmetic
+        rule = parse("DTSTART:20261218T090000\nRRULE:FREQ=MINUTELY;INTERVAL=60;BYMINUTE=30")
+        self.assertEqual(list(expand(rule, include_dtstart=False)), [])
 
 
 if __name__ == "__main__":

@@ -118,6 +118,50 @@ class Properties(unittest.TestCase):
                 self.assertEqual(first(rule, 5), first(rule, 20)[:5])
 
 
+class Metamorphic(unittest.TestCase):
+    """Relations between two runs that must hold whatever the rule is (floating DTSTART, no zone noise)."""
+
+    def _rules(self, n=30):
+        rng = random.Random(20261219)
+        for _ in range(n):
+            start, body = random_rule_text(rng, rng.choice(["YEARLY", "MONTHLY", "WEEKLY", "DAILY"]))
+            yield start, body
+
+    def test_400_year_shift(self):
+        # the Gregorian calendar repeats every 146,097 days: shifting DTSTART by 400 years shifts every occurrence by 400 years
+        for start, body in self._rules():
+            body = body.split(";COUNT")[0].split(";UNTIL")[0]
+            y = int(start[:4])
+            if y > 1500:
+                continue
+            a = parse("DTSTART:%s\nRRULE:%s;COUNT=12" % (start, body))
+            b = parse("DTSTART:%s\nRRULE:%s;COUNT=12" % ("%04d" % (y + 400) + start[4:], body))
+            with self.subTest(rule=body, start=start):
+                self.assertEqual([o.replace(year=o.year + 400) for o in expand(a)], list(expand(b)))
+
+    def test_byday_order_and_duplicates_do_not_matter(self):
+        for start, body in self._rules():
+            if "BYDAY=" not in body:
+                continue
+            parts = body.split(";")
+            i = next(k for k, x in enumerate(parts) if x.startswith("BYDAY="))
+            items = parts[i][6:].split(",")
+            shuffled = items[::-1] + items[:1]
+            alt = ";".join(parts[:i] + ["BYDAY=" + ",".join(shuffled)] + parts[i + 1:])
+            with self.subTest(rule=body):
+                self.assertEqual(first(parse("DTSTART:%s\nRRULE:%s" % (start, body)), 8),
+                                 first(parse("DTSTART:%s\nRRULE:%s" % (start, alt)), 8))
+
+    def test_count_equals_prefix_of_unbounded(self):
+        for start, body in self._rules():
+            if "COUNT=" in body or "UNTIL=" in body:
+                continue
+            with self.subTest(rule=body):
+                full = first(parse("DTSTART:%s\nRRULE:%s" % (start, body)), 7)
+                capped = list(expand(parse("DTSTART:%s\nRRULE:%s;COUNT=7" % (start, body))))
+                self.assertEqual(full[:len(capped)], capped)
+
+
 class Fuzz(unittest.TestCase):
     """The parser may only ever raise RRuleError, whatever the bytes."""
 
