@@ -124,10 +124,10 @@ Differential fuzz, how to reproduce (needs `pip install python-dateutil`, not pa
 - **Module map**: `lexer` (unfold, character checks) -> `parser` (syntax pass, then RFC semantic pass) -> `model` (frozen `Rule`, canonical text) -> `calmath` (leap years, week numbering by ordinals) -> `expand` (periods, BYxxx filters, BYSETPOS, COUNT/UNTIL) -> `tz` (safe zone lookup, gap/overlap policy) -> `explain` (English) -> `__main__` (CLI).
 
 ## How AI tools were used
-This project was built during the 72-hour window by Mick Paja with heavy use of an AI coding assistant (Anthropic Claude, via Claude Code). The assistant drafted most of the code and tests from a written spec; I set the scope and design decisions, reviewed the code, and checked expected test values against independent sources: the RFC 5545 text, hand calculations noted in the tests, and a separate brute-force oracle in `tests/oracle.py`. No expected value was copied from the program's own output. I can walk through every module.
+This project was created by an AI system (Anthropic Claude, via Claude Code) at Mick Paja's direction during the 72-hour window. Claude wrote the code, tests and documentation from a written spec; Mick Paja directed the work and submitted it. Expected test values were checked against independent sources: the RFC 5545 text, hand calculations noted in the tests, and a separate brute-force oracle in `tests/oracle.py`. No expected value was copied from the program's own output.
 
 ## Demo
 Build: clone and run, no dependencies (see above). Terminal transcript of real runs: [docs/demo.txt](docs/demo.txt).
 
 ## Author
-Mick Paja (solo). All code written 19-21 December 2026.
+Directed and submitted by Mick Paja (solo); created by an AI system (Anthropic Claude). All code written 19-21 December 2026.
